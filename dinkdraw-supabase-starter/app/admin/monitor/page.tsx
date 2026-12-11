@@ -17,6 +17,20 @@ type TournamentRow = {
   event_date: string | null;
 };
 
+type GeoReport = {
+  tournament_id: string;
+  geographic_location_id: string | null;
+  venue_name: string | null;
+  city: string | null;
+  county: string | null;
+  region: string | null;
+  region_code: string | null;
+  country: string | null;
+  country_code: string | null;
+  verification_status: string;
+  tournament_classification: string;
+};
+
 type LocationUsageRow = {
   location: string;
   tournament_count: number;
@@ -31,50 +45,7 @@ type GeographyRow = {
   tournamentIds: Set<string>;
 };
 
-type GeographyFilter = { type: 'country' | 'state'; key: string; label: string } | null;
-
-const US_STATES: Record<string, string> = {
-  AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California',
-  CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', FL: 'Florida', GA: 'Georgia',
-  HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas',
-  KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts',
-  MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana',
-  NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico',
-  NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma',
-  OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina',
-  SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont',
-  VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming',
-  DC: 'District of Columbia',
-};
-
-const COUNTRY_ALIASES: Record<string, string> = {
-  us: 'United States', usa: 'United States', 'u.s.': 'United States',
-  'u.s.a.': 'United States', 'united states': 'United States',
-  'united states of america': 'United States', canada: 'Canada', ca: 'Canada',
-  mexico: 'Mexico', mx: 'Mexico',
-};
-
-function getUsState(location: string) {
-  const parts = location.split(',').map((part) => part.trim());
-  for (const part of parts) {
-    const abbreviation = part.match(/\b([A-Z]{2})(?:\s+\d{5}(?:-\d{4})?)?$/)?.[1];
-    if (abbreviation && US_STATES[abbreviation]) {
-      return { code: abbreviation, name: US_STATES[abbreviation] };
-    }
-    const normalized = part.replace(/\s+\d{5}(?:-\d{4})?$/, '').toLowerCase();
-    const state = Object.entries(US_STATES).find(([, name]) => name.toLowerCase() === normalized);
-    if (state) return { code: state[0], name: state[1] };
-  }
-  return null;
-}
-
-function getCountry(location: string) {
-  if (getUsState(location)) return { key: 'US', name: 'United States' };
-  const lastPart = location.split(',').at(-1)?.trim().toLowerCase() || '';
-  const name = COUNTRY_ALIASES[lastPart];
-  if (name) return { key: name === 'United States' ? 'US' : name, name };
-  return { key: 'unknown', name: 'Country not recognized' };
-}
+type GeographyFilter = { type: 'country' | 'state' | 'county' | 'city' | 'venue'; key: string; label: string } | null;
 
 function addUsage(
   map: Map<string, GeographyRow>,
@@ -114,36 +85,70 @@ export default function AdminMonitorPage() {
   const [totalUsers, setTotalUsers] = useState(0);
   const [tournaments, setTournaments] = useState<TournamentRow[]>([]);
   const [locationUsage, setLocationUsage] = useState<LocationUsageRow[]>([]);
+  const [geoReport, setGeoReport] = useState<GeoReport[]>([]);
+  const [classification, setClassification] = useState('all');
+  const [quality, setQuality] = useState('all');
   const [filter, setFilter] = useState<GeographyFilter>(null);
   const [search, setSearch] = useState('');
 
+  const scopedGeo = useMemo(() => geoReport.filter(row =>
+    (classification === 'all' || row.tournament_classification === classification) &&
+    (quality === 'all' || row.verification_status === quality)
+  ), [geoReport, classification, quality]);
+
   const geography = useMemo(() => {
-    const countries = new Map<string, GeographyRow>();
-    const states = new Map<string, GeographyRow>();
-    for (const row of locationUsage) {
-      const country = getCountry(row.location);
-      addUsage(countries, country.key, country.name, row);
-      const state = getUsState(row.location);
-      if (state) addUsage(states, state.code, state.name, row);
+    const maps = { country: new Map<string, GeographyRow>(), state: new Map<string, GeographyRow>(), county: new Map<string, GeographyRow>(), city: new Map<string, GeographyRow>(), venue: new Map<string, GeographyRow>() };
+    // Existing usage RPC returns player IDs grouped by raw venue, not by tournament.
+    // Only attribute players where every tournament in a usage group belongs to the same geographic bucket.
+    const memberships = new Map<string, Record<string, string>>();
+    for (const row of scopedGeo) {
+      const country = row.country_code || 'unknown';
+      let countryName = row.country || country;
+      try { if (!row.country && country !== 'unknown') countryName = new Intl.DisplayNames(['en'], { type: 'region' }).of(country) || country; } catch {}
+      const region = row.region_code || row.region || '';
+      const entries = [
+        ['country', country, country === 'unknown' ? 'Unknown country' : countryName],
+        ['state', region ? JSON.stringify([country, region.toLowerCase()]) : '', row.region || region],
+        ['county', row.county ? JSON.stringify([country, region, row.county.toLowerCase()]) : '', row.county || ''],
+        ['city', row.city ? JSON.stringify([country, region, row.city.toLowerCase()]) : '', row.city || ''],
+        ['venue', row.geographic_location_id || '', row.venue_name || ''],
+      ] as const;
+      const keys: Record<string, string> = {};
+      for (const [type, key, label] of entries) {
+        if (!key) continue;
+        keys[type] = key;
+        addUsage(maps[type], key, label, { location: '', tournament_count: 1, tournament_ids: [row.tournament_id], claimed_user_ids: [] });
+      }
+      memberships.set(row.tournament_id, keys);
     }
-    const sortRows = (rows: GeographyRow[]) => rows.sort(
-      (a, b) => b.userIds.size - a.userIds.size || b.tournamentIds.size - a.tournamentIds.size,
-    );
-    return { countries: sortRows([...countries.values()]), states: sortRows([...states.values()]) };
-  }, [locationUsage]);
+    for (const usage of locationUsage) {
+      const ids = usage.tournament_ids || [];
+      if (!ids.length) continue;
+      for (const type of Object.keys(maps) as (keyof typeof maps)[]) {
+        const key = memberships.get(ids[0])?.[type];
+        if (!key || !ids.every(id => memberships.get(id)?.[type] === key)) continue;
+        const bucket = maps[type].get(key);
+        if (bucket) for (const id of usage.claimed_user_ids || []) bucket.userIds.add(id);
+      }
+    }
+    const sort = (map: Map<string, GeographyRow>) => [...map.values()].sort((a,b) => b.tournamentIds.size - a.tournamentIds.size);
+    return { country: sort(maps.country), state: sort(maps.state), county: sort(maps.county), city: sort(maps.city), venue: sort(maps.venue) };
+  }, [scopedGeo, locationUsage]);
+
+  const scopedIds = useMemo(() => new Set(scopedGeo.map(row => row.tournament_id)), [scopedGeo]);
 
   const filteredTournaments = useMemo(() => {
     const query = search.trim().toLowerCase();
     return tournaments.filter((tournament) => {
       const location = tournament.location?.trim() || 'No location entered';
-      const geographyRows = filter?.type === 'state' ? geography.states : geography.countries;
+      const geographyRows = filter ? geography[filter.type] : [];
       const selectedIds = filter ? geographyRows.find((row) => row.key === filter.key)?.tournamentIds : null;
       const matchesGeography = !filter || selectedIds?.has(tournament.id) === true;
       const matchesSearch = !query || [tournament.title, location, tournament.join_code]
         .some((value) => value?.toLowerCase().includes(query));
-      return matchesGeography && matchesSearch;
+      return scopedIds.has(tournament.id) && matchesGeography && matchesSearch;
     });
-  }, [filter, geography, search, tournaments]);
+  }, [filter, geography, search, tournaments, scopedIds]);
 
   const totals = useMemo(() => ({
     created: tournaments.length,
@@ -169,7 +174,7 @@ export default function AdminMonitorPage() {
       return;
     }
     setIsAdmin(true);
-    const [tournamentResult, usageResult, userCountResult] = await Promise.all([
+    const [tournamentResult, usageResult, userCountResult, geoResult] = await Promise.all([
       (async () => {
         const rows: TournamentRow[] = [];
         const pageSize = 1000;
@@ -186,28 +191,40 @@ export default function AdminMonitorPage() {
       })(),
       supabase.rpc('admin_get_geography_usage_report'),
       supabase.rpc('admin_get_total_user_count'),
+      (async () => {
+        const rows: GeoReport[] = [];
+        for (let from = 0; ; from += 1000) {
+          const page = await supabase.rpc('admin_get_tournament_geography').order('tournament_id').range(from, from + 999);
+          if (page.error) return { data: null, error: page.error };
+          const batch = (page.data || []) as GeoReport[];
+          rows.push(...batch);
+          if (batch.length < 1000) return { data: rows, error: null };
+        }
+      })(),
     ]);
-    if (tournamentResult.error || usageResult.error || userCountResult.error) {
+    if (tournamentResult.error || usageResult.error || userCountResult.error || geoResult.error) {
       setMessage(
         tournamentResult.error?.message ||
         usageResult.error?.message ||
-        userCountResult.error?.message ||
+        userCountResult.error?.message || geoResult.error?.message ||
         'Could not load monitoring.',
       );
       setTournaments([]);
       setLocationUsage([]);
+      setGeoReport([]);
       setTotalUsers(0);
     } else {
       setTournaments((tournamentResult.data || []) as TournamentRow[]);
       setLocationUsage((usageResult.data || []) as LocationUsageRow[]);
       setTotalUsers(Number(userCountResult.data || 0));
+      setGeoReport(geoResult.data || []);
     }
     setIsLoading(false);
   }
 
   useEffect(() => { void loadMonitor(); }, []);
 
-  function geographyButton(type: 'country' | 'state', row: GeographyRow) {
+  function geographyButton(type: NonNullable<GeographyFilter>['type'], row: GeographyRow) {
     const isSelected = filter?.type === type && filter.key === row.key;
     return (
       <button
@@ -218,7 +235,7 @@ export default function AdminMonitorPage() {
       >
         <span>{row.label}</span>
         <span className="admin-geography-counts">
-          <strong>{row.userIds.size}</strong> {row.userIds.size === 1 ? 'user' : 'users'}
+          <strong>{row.userIds.size}</strong> {row.userIds.size === 1 ? 'attributable player' : 'attributable players'}
           <small>{row.tournamentIds.size} {row.tournamentIds.size === 1 ? 'tournament' : 'tournaments'}</small>
         </span>
       </button>
@@ -248,21 +265,26 @@ export default function AdminMonitorPage() {
               <div className="admin-stat-card"><span>Tournaments finished</span><strong>{totals.finished}</strong></div>
             </section>
 
+            <section className="admin-stat-grid" aria-label="Geographic data quality">
+              <div className="admin-stat-card"><span>Verified geography</span><strong>{geoReport.filter(r => r.verification_status === 'verified').length}</strong></div>
+              <div className="admin-stat-card"><span>Unverified geography</span><strong>{geoReport.filter(r => r.verification_status === 'unverified').length}</strong></div>
+              <div className="admin-stat-card"><span>Unknown geography</span><strong>{geoReport.filter(r => r.verification_status === 'unknown').length}</strong></div>
+              <div className="admin-stat-card"><span>Verified coverage</span><strong>{geoReport.length ? (100 * geoReport.filter(r => r.verification_status === 'verified').length / geoReport.length).toFixed(1) : '0'}%</strong></div>
+              {['production','test','unclassified'].map(value => <div className="admin-stat-card" key={value}><span>{value} tournaments</span><strong>{geoReport.filter(r => r.tournament_classification === value).length}</strong></div>)}
+            </section>
+            <div className="grid" style={{gap: 10}}>
+              <label>Classification<select className="input" value={classification} onChange={e => {setClassification(e.target.value);setFilter(null);}}>{['all','production','test','unclassified'].map(v => <option key={v} value={v}>{v}</option>)}</select></label>
+              <label>Geographic verification<select className="input" value={quality} onChange={e => {setQuality(e.target.value);setFilter(null);}}>{['all','verified','unverified','unknown'].map(v => <option key={v} value={v}>{v}</option>)}</select></label>
+              <div className="muted">Player counts are conservative: players from venue groups spanning multiple geographic buckets or excluded tournaments are not attributed. Unverified geography may include suggested matches.</div>
+            </div>
             <div className="admin-geography-grid">
-              <section className="admin-geography-section">
-                <h2>Players by tournament country</h2>
-                <div className="muted">Distinct signed-in players grouped by where they played</div>
-                <div className="admin-geography-list">
-                  {geography.countries.map((row) => geographyButton('country', row))}
-                </div>
-              </section>
-              <section className="admin-geography-section">
-                <h2>Players by tournament state</h2>
-                <div className="muted">Distinct signed-in players grouped by U.S. tournament location</div>
-                <div className="admin-geography-list">
-                  {geography.states.map((row) => geographyButton('state', row))}
-                </div>
-              </section>
+              {([['country','Countries'],['state','States / regions'],['county','Counties'],['city','Cities'],['venue','Venues']] as const).map(([type,label]) => (
+                <section className="admin-geography-section" key={type}>
+                  <h2>{label}</h2>
+                  <div className="admin-geography-list">{geography[type].map(row => geographyButton(type,row))}</div>
+                  {!geography[type].length && <div className="muted">No geographic data</div>}
+                </section>
+              ))}
             </div>
 
             <section className="admin-tournament-section">

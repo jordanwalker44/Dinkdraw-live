@@ -163,14 +163,12 @@ export default function CreateTournamentPage() {
   const [countryCode, setCountryCode] = useState('');
   const [region, setRegion] = useState('');
   const [city, setCity] = useState('');
-  const [geoSuggestion, setGeoSuggestion] = useState<{country_code: string; region: string; city: string} | null>(null);
+  const [lastLocation, setLastLocation] = useState<{country_code: string; region: string; city: string} | null>(null);
   useEffect(() => {
-    let active = true;
-    fetch('/api/location-suggestion', { cache: 'no-store' })
-      .then(r => r.ok ? r.json() : null)
-      .then(data => { if (active && data?.country_code) setGeoSuggestion(data); })
-      .catch(() => {});
-    return () => { active = false; };
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('dinkdraw-last-confirmed-geography') || 'null');
+      if (saved && COUNTRY_CODES.includes(saved.country_code) && typeof saved.region === 'string' && typeof saved.city === 'string') setLastLocation(saved);
+    } catch {}
   }, []);
   const [favoriteLocations, setFavoriteLocations] = useState<FavoriteLocation[]>([]);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
@@ -773,8 +771,11 @@ if (saveLocationForLater && location.trim()) {
   });
 }
 
-window.localStorage.removeItem(CREATE_TOURNAMENT_DRAFT_KEY);
-router.push(`/tournament/${tournament.id}`);
+try {
+   window.localStorage.setItem('dinkdraw-last-confirmed-geography', JSON.stringify({ country_code: countryCode, region: region.trim(), city: city.trim() }));
+ } catch {}
+ window.localStorage.removeItem(CREATE_TOURNAMENT_DRAFT_KEY);
+ router.push(`/tournament/${tournament.id}`);
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Something went wrong.');
     }
@@ -1629,9 +1630,9 @@ and final placement tie-breakers.
 
             <div>
             <div>
-            {geoSuggestion && !countryCode && !region && !city ? (
-              <button type="button" className="button secondary" onClick={() => { setCountryCode(geoSuggestion.country_code); setRegion(geoSuggestion.region); setCity(geoSuggestion.city); }}>
-                Use suggested location: {[geoSuggestion.city, geoSuggestion.region, geoSuggestion.country_code].filter(Boolean).join(', ')}
+            {lastLocation && !countryCode && !region && !city ? (
+              <button type="button" className="button secondary" onClick={() => { setCountryCode(lastLocation.country_code); setRegion(lastLocation.region); setCity(lastLocation.city); }}>
+                Use last tournament location: {[lastLocation.city, lastLocation.region, lastLocation.country_code].filter(Boolean).join(', ')}
               </button>
             ) : null}
             <label className="label" htmlFor="tournament-country">Country *</label>
@@ -1640,10 +1641,16 @@ and final placement tie-breakers.
               {COUNTRIES.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
             </select>
             <label className="label" htmlFor="tournament-region">State / Province / Region {['US', 'CA', 'AU'].includes(countryCode) ? '*' : ''}</label>
-            <input id="tournament-region" className="input" value={region} onChange={e => setRegion(e.target.value)} />
+            {['US', 'CA'].includes(countryCode) ? (
+              <select id="tournament-region" className="input" value={region} onChange={e => setRegion(e.target.value)}>
+                <option value="">Select state / province</option>
+                {region && !(countryCode === 'US' ? 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY AS GU MP PR VI' : 'AB BC MB NB NL NS NT NU ON PE QC SK YT').split(' ').includes(region) && <option value={region}>{region}</option>}
+                {(countryCode === 'US' ? 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY AS GU MP PR VI' : 'AB BC MB NB NL NS NT NU ON PE QC SK YT').split(' ').map(code => <option key={code} value={code}>{code}</option>)}
+              </select>
+            ) : <input id="tournament-region" className="input" value={region} onChange={e => setRegion(e.target.value)} />}
             <label className="label" htmlFor="tournament-city">City *</label>
             <input id="tournament-city" className="input" value={city} onChange={e => setCity(e.target.value)} />
-            <div className="muted" style={{ fontSize: 12 }}>Confirm these details match the venue, not your current location.</div>
+            <div className="muted" style={{ fontSize: 12 }}>Confirm these details match the tournament venue.</div>
           </div>
 
           <div className="card-title" style={{ marginTop: 14 }}>

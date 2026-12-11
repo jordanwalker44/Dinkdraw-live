@@ -276,7 +276,7 @@ export default function AdminMonitorPage() {
             <div className="card-title admin-monitor-title" style={{ color: '#FFCB05' }}>Tournament Monitor</div>
             <div className="card-subtitle admin-monitor-subtitle">A simple view of DinkDraw activity.</div>
           </div>
-          <div style={{display: "flex", gap: 8, flexWrap: "wrap"}}>{isAdmin && <Link className="button secondary" href="/admin/geography">Manage Locations</Link>}<button type="button" className="button secondary" onClick={loadMonitor} disabled={isLoading}>Refresh</button></div>
+          <div style={{display: "flex", gap: 8, flexWrap: "wrap"}}>{isAdmin && <Link className="button secondary" href="/admin/growth">Growth Analytics</Link>}{isAdmin && <Link className="button secondary" href="/admin/geography">Manage Locations</Link>}<button type="button" className="button secondary" onClick={loadMonitor} disabled={isLoading}>Refresh</button></div>
         </div>
         {message ? <div className="notice" style={{ marginTop: 14 }}>{message}</div> : null}
         {isLoading ? <div className="muted" style={{ marginTop: 14 }}>Loading monitor...</div> : null}

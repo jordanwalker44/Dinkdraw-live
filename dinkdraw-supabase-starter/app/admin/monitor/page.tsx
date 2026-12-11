@@ -86,15 +86,17 @@ export default function AdminMonitorPage() {
   const [tournaments, setTournaments] = useState<TournamentRow[]>([]);
   const [locationUsage, setLocationUsage] = useState<LocationUsageRow[]>([]);
   const [geoReport, setGeoReport] = useState<GeoReport[]>([]);
-  const [classification, setClassification] = useState('all');
+  const [classification, setClassification] = useState('active');
   const [quality, setQuality] = useState('all');
   const [filter, setFilter] = useState<GeographyFilter>(null);
   const [search, setSearch] = useState('');
 
-  const scopedGeo = useMemo(() => geoReport.filter(row =>
-    (classification === 'all' || row.tournament_classification === classification) &&
+  const reportingGeo = useMemo(() => geoReport.filter(row => classification === 'all' || (classification === 'active' ? row.tournament_classification !== 'test' : row.tournament_classification === classification)), [geoReport, classification]);
+  const reportingIds = useMemo(() => new Set(reportingGeo.map(row => row.tournament_id)), [reportingGeo]);
+  const scopedGeo = useMemo(() => reportingGeo.filter(row =>
+    (classification === 'active' || classification === 'all' || row.tournament_classification === classification) &&
     (quality === 'all' || row.verification_status === quality)
-  ), [geoReport, classification, quality]);
+  ), [reportingGeo, classification, quality]);
 
   const geography = useMemo(() => {
     const maps = { country: new Map<string, GeographyRow>(), state: new Map<string, GeographyRow>(), county: new Map<string, GeographyRow>(), city: new Map<string, GeographyRow>(), venue: new Map<string, GeographyRow>() };
@@ -151,10 +153,10 @@ export default function AdminMonitorPage() {
   }, [filter, geography, search, tournaments, scopedIds]);
 
   const totals = useMemo(() => ({
-    created: tournaments.length,
-    started: tournaments.filter((row) => row.started_at || row.status === 'started' || row.status === 'completed').length,
-    finished: tournaments.filter((row) => row.finalized_at || row.status === 'completed').length,
-  }), [tournaments]);
+    created: tournaments.filter(row => reportingIds.has(row.id)).length,
+    started: tournaments.filter((row) => reportingIds.has(row.id) && (row.started_at || row.status === 'started' || row.status === 'completed')).length,
+    finished: tournaments.filter((row) => reportingIds.has(row.id) && (row.finalized_at || row.status === 'completed')).length,
+  }), [tournaments, reportingIds]);
 
   async function loadMonitor() {
     setIsLoading(true);
@@ -266,14 +268,14 @@ export default function AdminMonitorPage() {
             </section>
 
             <section className="admin-stat-grid" aria-label="Geographic data quality">
-              <div className="admin-stat-card"><span>Verified geography</span><strong>{geoReport.filter(r => r.verification_status === 'verified').length}</strong></div>
-              <div className="admin-stat-card"><span>Unverified geography</span><strong>{geoReport.filter(r => r.verification_status === 'unverified').length}</strong></div>
-              <div className="admin-stat-card"><span>Unknown geography</span><strong>{geoReport.filter(r => r.verification_status === 'unknown').length}</strong></div>
-              <div className="admin-stat-card"><span>Verified coverage</span><strong>{geoReport.length ? (100 * geoReport.filter(r => r.verification_status === 'verified').length / geoReport.length).toFixed(1) : '0'}%</strong></div>
-              {['production','test','unclassified'].map(value => <div className="admin-stat-card" key={value}><span>{value} tournaments</span><strong>{geoReport.filter(r => r.tournament_classification === value).length}</strong></div>)}
+              <div className="admin-stat-card"><span>Verified geography</span><strong>{reportingGeo.filter(r => r.verification_status === 'verified').length}</strong></div>
+              <div className="admin-stat-card"><span>Unverified geography</span><strong>{reportingGeo.filter(r => r.verification_status === 'unverified').length}</strong></div>
+              <div className="admin-stat-card"><span>Unknown geography</span><strong>{reportingGeo.filter(r => r.verification_status === 'unknown').length}</strong></div>
+              <div className="admin-stat-card"><span>Verified coverage</span><strong>{reportingGeo.length ? (100 * reportingGeo.filter(r => r.verification_status === 'verified').length / reportingGeo.length).toFixed(1) : '0'}%</strong></div>
+              {['production','test','unclassified'].map(value => <div className="admin-stat-card" key={value}><span>{value === "test" ? "Test tournaments (database total)" : value + " tournaments (database total)"}</span><strong>{geoReport.filter(r => r.tournament_classification === value).length}</strong></div>)}
             </section>
             <div className="grid" style={{gap: 10}}>
-              <label>Classification<select className="input" value={classification} onChange={e => {setClassification(e.target.value);setFilter(null);}}>{['all','production','test','unclassified'].map(v => <option key={v} value={v}>{v}</option>)}</select></label>
+              <label>Classification<select className="input" value={classification} onChange={e => {setClassification(e.target.value);setFilter(null);}}>{['active','all','production','test','unclassified'].map(v => <option key={v} value={v}>{v === 'active' ? 'Exclude tests (default)' : v === 'all' ? 'Include all tournaments' : v}</option>)}</select></label>
               <label>Geographic verification<select className="input" value={quality} onChange={e => {setQuality(e.target.value);setFilter(null);}}>{['all','verified','unverified','unknown'].map(v => <option key={v} value={v}>{v}</option>)}</select></label>
               <div className="muted">Player counts are conservative: players from venue groups spanning multiple geographic buckets or excluded tournaments are not attributed. Unverified geography may include suggested matches.</div>
             </div>

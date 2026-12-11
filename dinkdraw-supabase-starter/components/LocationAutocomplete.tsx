@@ -32,7 +32,6 @@ type PlacesDataLibrary = {
     fetchAutocompleteSuggestions: (request: {
       input: string;
       sessionToken: object;
-      includedRegionCodes: string[];
     }) => Promise<{ suggestions: AutocompleteSuggestionResult[] }>;
   };
 };
@@ -193,7 +192,6 @@ export function LocationAutocomplete({
           await library.AutocompleteSuggestion.fetchAutocompleteSuggestions({
             input: searchText,
             sessionToken,
-            includedRegionCodes: ['us'],
           });
 
         if (requestNumber !== requestNumberRef.current) return;

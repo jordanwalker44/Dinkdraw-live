@@ -12,7 +12,6 @@ type LocationAutocompleteProps = {
 };
 
 type GooglePlace = {
-  displayName?: string;
   formattedAddress?: string;
   fetchFields: (options: { fields: string[] }) => Promise<void>;
 };
@@ -212,7 +211,7 @@ export function LocationAutocomplete({
             ? ` (${error instanceof Error ? error.message : String(error)})`
             : '';
         setSuggestions([]);
-        setMessage(`Google could not return venue suggestions.${detail}`);
+        setMessage(`Venue search is temporarily unavailable (including when usage limits are reached).${detail}`);
       }
     }, 350);
 
@@ -223,10 +222,10 @@ export function LocationAutocomplete({
     try {
       const place = prediction.toPlace();
       await place.fetchFields({
-        fields: ['displayName', 'formattedAddress'],
+        fields: ['formattedAddress'],
       });
 
-      const name = place.displayName?.trim() || '';
+      const name = prediction.text.toString().trim();
       const address = place.formattedAddress?.trim() || '';
       const selectedLocation =
         name && address && !address.toLowerCase().includes(name.toLowerCase())

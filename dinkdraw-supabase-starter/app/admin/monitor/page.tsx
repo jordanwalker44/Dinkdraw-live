@@ -38,6 +38,7 @@ type LocationUsageRow = {
   claimed_user_ids: string[] | null;
 };
 
+type PlayerUsage = { tournament_id: string; organizer_user_id: string | null; player_count: number; guest_player_count: number; claimed_user_ids: string[] | null };
 type GeographyRow = {
   key: string;
   label: string;
@@ -84,7 +85,7 @@ export default function AdminMonitorPage() {
   const [message, setMessage] = useState('');
   const [totalUsers, setTotalUsers] = useState(0);
   const [tournaments, setTournaments] = useState<TournamentRow[]>([]);
-  const [locationUsage, setLocationUsage] = useState<LocationUsageRow[]>([]);
+  const [locationUsage, setLocationUsage] = useState<PlayerUsage[]>([]);
   const [geoReport, setGeoReport] = useState<GeoReport[]>([]);
   const [classification, setClassification] = useState('active');
   const [quality, setQuality] = useState('all');
@@ -100,8 +101,6 @@ export default function AdminMonitorPage() {
 
   const geography = useMemo(() => {
     const maps = { country: new Map<string, GeographyRow>(), state: new Map<string, GeographyRow>(), county: new Map<string, GeographyRow>(), city: new Map<string, GeographyRow>(), venue: new Map<string, GeographyRow>() };
-    // Existing usage RPC returns player IDs grouped by raw venue, not by tournament.
-    // Only attribute players where every tournament in a usage group belongs to the same geographic bucket.
     const memberships = new Map<string, Record<string, string>>();
     for (const row of scopedGeo) {
       const country = row.country_code || 'unknown';
@@ -124,11 +123,9 @@ export default function AdminMonitorPage() {
       memberships.set(row.tournament_id, keys);
     }
     for (const usage of locationUsage) {
-      const ids = usage.tournament_ids || [];
-      if (!ids.length) continue;
       for (const type of Object.keys(maps) as (keyof typeof maps)[]) {
-        const key = memberships.get(ids[0])?.[type];
-        if (!key || !ids.every(id => memberships.get(id)?.[type] === key)) continue;
+        const key = memberships.get(usage.tournament_id)?.[type];
+        if (!key) continue;
         const bucket = maps[type].get(key);
         if (bucket) for (const id of usage.claimed_user_ids || []) bucket.userIds.add(id);
       }
@@ -157,6 +154,23 @@ export default function AdminMonitorPage() {
     started: tournaments.filter((row) => reportingIds.has(row.id) && (row.started_at || row.status === 'started' || row.status === 'completed')).length,
     finished: tournaments.filter((row) => reportingIds.has(row.id) && (row.finalized_at || row.status === 'completed')).length,
   }), [tournaments, reportingIds]);
+
+  const participation = useMemo(() => {
+    const players = new Map<string, number>();
+    const organizers = new Map<string, number>();
+    let entries = 0, unclaimed = 0, active = 0;
+    for (const row of locationUsage) {
+      if (!reportingIds.has(row.tournament_id)) continue;
+      active++;
+      entries += Number(row.player_count);
+      unclaimed += Number(row.guest_player_count);
+      for (const id of new Set(row.claimed_user_ids || [])) players.set(id, (players.get(id) || 0) + 1);
+      if (row.organizer_user_id) organizers.set(row.organizer_user_id, (organizers.get(row.organizer_user_id) || 0) + 1);
+    }
+    return { active, entries, unclaimed, players: players.size, organizers: organizers.size,
+      repeatPlayers: [...players.values()].filter(n => n > 1).length,
+      repeatOrganizers: [...organizers.values()].filter(n => n > 1).length };
+  }, [locationUsage, reportingIds]);
 
   async function loadMonitor() {
     setIsLoading(true);
@@ -191,7 +205,16 @@ export default function AdminMonitorPage() {
           if (pageRows.length < pageSize) return { data: rows, error: null };
         }
       })(),
-      supabase.rpc('admin_get_geography_usage_report'),
+      (async () => {
+        const rows: PlayerUsage[] = [];
+        for (let from = 0; ; from += 1000) {
+          const page = await supabase.rpc('admin_get_tournament_player_usage').order('tournament_id').range(from, from + 999);
+          if (page.error) return { data: null, error: page.error };
+          const batch = (page.data || []) as PlayerUsage[];
+          rows.push(...batch);
+          if (batch.length < 1000) return { data: rows, error: null };
+        }
+      })(),
       supabase.rpc('admin_get_total_user_count'),
       (async () => {
         const rows: GeoReport[] = [];
@@ -217,7 +240,7 @@ export default function AdminMonitorPage() {
       setTotalUsers(0);
     } else {
       setTournaments((tournamentResult.data || []) as TournamentRow[]);
-      setLocationUsage((usageResult.data || []) as LocationUsageRow[]);
+      setLocationUsage((usageResult.data || []) as PlayerUsage[]);
       setTotalUsers(Number(userCountResult.data || 0));
       setGeoReport(geoResult.data || []);
     }
@@ -237,7 +260,7 @@ export default function AdminMonitorPage() {
       >
         <span>{row.label}</span>
         <span className="admin-geography-counts">
-          <strong>{row.userIds.size}</strong> {row.userIds.size === 1 ? 'attributable player' : 'attributable players'}
+          <strong>{row.userIds.size}</strong> {row.userIds.size === 1 ? 'registered player' : 'attributable players'}
           <small>{row.tournamentIds.size} {row.tournamentIds.size === 1 ? 'tournament' : 'tournaments'}</small>
         </span>
       </button>
@@ -267,6 +290,22 @@ export default function AdminMonitorPage() {
               <div className="admin-stat-card"><span>Tournaments finished</span><strong>{totals.finished}</strong></div>
             </section>
 
+            <h2>Player and organizer engagement</h2>
+            <section className="admin-stat-grid" aria-label="Participation">
+              {[
+                ['Unique registered players', participation.players],
+                ['Player entries', participation.entries],
+                ['Unclaimed player entries', participation.unclaimed],
+                ['Claimed player entries', participation.entries - participation.unclaimed],
+                ['Repeat registered players', participation.repeatPlayers],
+                ['Repeat player share', participation.players ? (100 * participation.repeatPlayers / participation.players).toFixed(1) + '%' : '—'],
+                ['Unique active organizers', participation.organizers],
+                ['Repeat active organizers', participation.repeatOrganizers],
+                ['Repeat organizer share', participation.organizers ? (100 * participation.repeatOrganizers / participation.organizers).toFixed(1) + '%' : '—'],
+                ['Average roster size', participation.active ? (participation.entries / participation.active).toFixed(2) : '—'],
+              ].map(([label,value]) => <div className="admin-stat-card" key={label}><span>{label}</span><strong>{value}</strong></div>)}
+            </section>
+            <p className="muted">Participation covers started or completed tournaments in the selected classification. Repeat means participation in at least two distinct tournaments, not cohort retention.</p>
             <section className="admin-stat-grid" aria-label="Geographic data quality">
               <div className="admin-stat-card"><span>Verified geography</span><strong>{reportingGeo.filter(r => r.verification_status === 'verified').length}</strong></div>
               <div className="admin-stat-card"><span>Unverified geography</span><strong>{reportingGeo.filter(r => r.verification_status === 'unverified').length}</strong></div>
@@ -277,7 +316,7 @@ export default function AdminMonitorPage() {
             <div className="grid" style={{gap: 10}}>
               <label>Classification<select className="input" value={classification} onChange={e => {setClassification(e.target.value);setFilter(null);}}>{['active','all','production','test','unclassified'].map(v => <option key={v} value={v}>{v === 'active' ? 'Exclude tests (default)' : v === 'all' ? 'Include all tournaments' : v}</option>)}</select></label>
               <label>Geographic verification<select className="input" value={quality} onChange={e => {setQuality(e.target.value);setFilter(null);}}>{['all','verified','unverified','unknown'].map(v => <option key={v} value={v}>{v}</option>)}</select></label>
-              <div className="muted">Player counts are conservative: players from venue groups spanning multiple geographic buckets or excluded tournaments are not attributed. Unverified geography may include suggested matches.</div>
+              <div className="muted">Player counts are distinct claimed accounts on started or completed tournaments. Unclaimed roster entries are not unique people. Unverified geography may include suggested matches.</div>
             </div>
             <div className="admin-geography-grid">
               {([['country','Countries'],['state','States / regions'],['county','Counties'],['city','Cities'],['venue','Venues']] as const).map(([type,label]) => (

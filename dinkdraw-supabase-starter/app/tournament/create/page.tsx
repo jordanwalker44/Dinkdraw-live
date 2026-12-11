@@ -7,6 +7,10 @@ import { getSupabaseBrowserClient } from '../../../lib/supabase-browser';
 import { TopNav } from '../../../components/TopNav';
 import { LocationAutocomplete } from '../../../components/LocationAutocomplete';
 
+const COUNTRY_CODES = 'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'.split(' ');
+const countryNames = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['en'], { type: 'region' }) : null;
+const COUNTRIES = COUNTRY_CODES.map(code => ({ code, name: countryNames?.of(code) || code })).sort((a,b) => a.name.localeCompare(b.name));
+
 function makeJoinCode() {
   return Math.random().toString(36).slice(2, 8).toUpperCase();
 }
@@ -17,6 +21,9 @@ type FavoriteLocation = {
   id: string;
   name: string;
   location: string;
+  country_code?: string | null;
+  region?: string | null;
+  city?: string | null;
 };
 
 type Organization = {
@@ -153,6 +160,18 @@ export default function CreateTournamentPage() {
   const [eventDate, setEventDate] = useState('');
   const [eventTime, setEventTime] = useState('');
   const [location, setLocation] = useState('');
+  const [countryCode, setCountryCode] = useState('');
+  const [region, setRegion] = useState('');
+  const [city, setCity] = useState('');
+  const [geoSuggestion, setGeoSuggestion] = useState<{country_code: string; region: string; city: string} | null>(null);
+  useEffect(() => {
+    let active = true;
+    fetch('/api/location-suggestion', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => { if (active && data?.country_code) setGeoSuggestion(data); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
   const [favoriteLocations, setFavoriteLocations] = useState<FavoriteLocation[]>([]);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [selectedOrganizationId, setSelectedOrganizationId] = useState('');
@@ -213,6 +232,7 @@ export default function CreateTournamentPage() {
         eventDate,
         eventTime,
         location,
+        countryCode, region, city,
         saveLocationForLater,
         favoriteLocationName,
         allowPlayerScoreReporting,
@@ -265,6 +285,9 @@ export default function CreateTournamentPage() {
       if (typeof draft.eventDate === 'string') setEventDate(draft.eventDate);
       if (typeof draft.eventTime === 'string') setEventTime(draft.eventTime);
       if (typeof draft.location === 'string') setLocation(draft.location);
+      if (typeof draft.countryCode === 'string') setCountryCode(draft.countryCode);
+      if (typeof draft.region === 'string') setRegion(draft.region);
+      if (typeof draft.city === 'string') setCity(draft.city);
       if (typeof draft.saveLocationForLater === 'boolean') {
         setSaveLocationForLater(draft.saveLocationForLater);
       }
@@ -329,7 +352,7 @@ export default function CreateTournamentPage() {
 
     const { data: savedLocations } = await supabase
       .from('favorite_locations')
-      .select('id, name, location')
+      .select('id, name, location, country_code, region, city')
       .order('name', { ascending: true });
 
     setFavoriteLocations(savedLocations || []);
@@ -610,6 +633,12 @@ export default function CreateTournamentPage() {
     return;
   }
 
+  if (!COUNTRY_CODES.includes(countryCode) || !city.trim() || (['US', 'CA', 'AU'].includes(countryCode) && !region.trim())) {
+    setMessage('Confirm the venue country, city and state/province (where applicable).');
+    document.getElementById('tournament-country')?.scrollIntoView({ block: 'center' });
+    return;
+  }
+
   setIsCreating(true);
 
   try {
@@ -672,6 +701,9 @@ export default function CreateTournamentPage() {
         event_date: eventDate || null,
         event_time: eventTime || null,
         location: location.trim() || null,
+        country_code: countryCode,
+        region: region.trim() || null,
+        city: city.trim(),
         player_count: playerCount,
         courts,
         rounds,
@@ -735,6 +767,9 @@ if (saveLocationForLater && location.trim()) {
     user_id: user.id,
     name: favoriteLocationName.trim() || location.trim(),
     location: location.trim(),
+    country_code: countryCode,
+    region: region.trim() || null,
+    city: city.trim(),
   });
 }
 
@@ -1593,7 +1628,25 @@ and final placement tie-breakers.
 ) : null}         
 
             <div>
-            <div className="card-title" style={{ marginTop: 14 }}>
+            <div>
+            {geoSuggestion && !countryCode && !region && !city ? (
+              <button type="button" className="button secondary" onClick={() => { setCountryCode(geoSuggestion.country_code); setRegion(geoSuggestion.region); setCity(geoSuggestion.city); }}>
+                Use suggested location: {[geoSuggestion.city, geoSuggestion.region, geoSuggestion.country_code].filter(Boolean).join(', ')}
+              </button>
+            ) : null}
+            <label className="label" htmlFor="tournament-country">Country *</label>
+            <select id="tournament-country" className="input" value={countryCode} onChange={e => { setCountryCode(e.target.value); setRegion(''); setCity(''); }}>
+              <option value="">Select country</option>
+              {COUNTRIES.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
+            </select>
+            <label className="label" htmlFor="tournament-region">State / Province / Region {['US', 'CA', 'AU'].includes(countryCode) ? '*' : ''}</label>
+            <input id="tournament-region" className="input" value={region} onChange={e => setRegion(e.target.value)} />
+            <label className="label" htmlFor="tournament-city">City *</label>
+            <input id="tournament-city" className="input" value={city} onChange={e => setCity(e.target.value)} />
+            <div className="muted" style={{ fontSize: 12 }}>Confirm these details match the venue, not your current location.</div>
+          </div>
+
+          <div className="card-title" style={{ marginTop: 14 }}>
               Event Details
             </div>
 
@@ -1664,6 +1717,9 @@ and final placement tie-breakers.
                     const selected = favoriteLocations.find((item) => item.id === selectedId);
                     if (selected) {
                       setLocation(selected.location);
+                      setCountryCode(selected.country_code || '');
+                      setRegion(selected.region || '');
+                      setCity(selected.city || '');
                       setFavoriteLocationName(selected.name);
                       if (invalidField === 'location') {
                         setInvalidField(null);

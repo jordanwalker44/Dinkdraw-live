@@ -631,11 +631,6 @@ export default function CreateTournamentPage() {
     return;
   }
 
-  if (!COUNTRY_CODES.includes(countryCode) || !city.trim() || (['US', 'CA', 'AU'].includes(countryCode) && !region.trim())) {
-    setMessage('Confirm the venue country, city and state/province (where applicable).');
-    document.getElementById('tournament-country')?.scrollIntoView({ block: 'center' });
-    return;
-  }
 
   setIsCreating(true);
 
@@ -699,9 +694,9 @@ export default function CreateTournamentPage() {
         event_date: eventDate || null,
         event_time: eventTime || null,
         location: location.trim() || null,
-        country_code: countryCode,
+        country_code: countryCode || null,
         region: region.trim() || null,
-        city: city.trim(),
+        city: city.trim() || null,
         player_count: playerCount,
         courts,
         rounds,
@@ -765,14 +760,14 @@ if (saveLocationForLater && location.trim()) {
     user_id: user.id,
     name: favoriteLocationName.trim() || location.trim(),
     location: location.trim(),
-    country_code: countryCode,
+    country_code: countryCode || null,
     region: region.trim() || null,
-    city: city.trim(),
+    city: city.trim() || null,
   });
 }
 
 try {
-   window.localStorage.setItem('dinkdraw-last-confirmed-geography', JSON.stringify({ country_code: countryCode, region: region.trim(), city: city.trim() }));
+   if (countryCode && city.trim()) window.localStorage.setItem('dinkdraw-last-confirmed-geography', JSON.stringify({ country_code: countryCode || null, region: region.trim(), city: city.trim() }));
  } catch {}
  window.localStorage.removeItem(CREATE_TOURNAMENT_DRAFT_KEY);
  router.push(`/tournament/${tournament.id}`);
@@ -1629,29 +1624,7 @@ and final placement tie-breakers.
 ) : null}         
 
             <div>
-            <div>
-            {lastLocation && !countryCode && !region && !city ? (
-              <button type="button" className="button secondary" onClick={() => { setCountryCode(lastLocation.country_code); setRegion(lastLocation.region); setCity(lastLocation.city); }}>
-                Use last tournament location: {[lastLocation.city, lastLocation.region, lastLocation.country_code].filter(Boolean).join(', ')}
-              </button>
-            ) : null}
-            <label className="label" htmlFor="tournament-country">Country *</label>
-            <select id="tournament-country" className="input" value={countryCode} onChange={e => { setCountryCode(e.target.value); setRegion(''); setCity(''); }}>
-              <option value="">Select country</option>
-              {COUNTRIES.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
-            </select>
-            <label className="label" htmlFor="tournament-region">State / Province / Region {['US', 'CA', 'AU'].includes(countryCode) ? '*' : ''}</label>
-            {['US', 'CA'].includes(countryCode) ? (
-              <select id="tournament-region" className="input" value={region} onChange={e => setRegion(e.target.value)}>
-                <option value="">Select state / province</option>
-                {region && !(countryCode === 'US' ? 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY AS GU MP PR VI' : 'AB BC MB NB NL NS NT NU ON PE QC SK YT').split(' ').includes(region) && <option value={region}>{region}</option>}
-                {(countryCode === 'US' ? 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY AS GU MP PR VI' : 'AB BC MB NB NL NS NT NU ON PE QC SK YT').split(' ').map(code => <option key={code} value={code}>{code}</option>)}
-              </select>
-            ) : <input id="tournament-region" className="input" value={region} onChange={e => setRegion(e.target.value)} />}
-            <label className="label" htmlFor="tournament-city">City *</label>
-            <input id="tournament-city" className="input" value={city} onChange={e => setCity(e.target.value)} />
-            <div className="muted" style={{ fontSize: 12 }}>Confirm these details match the tournament venue.</div>
-          </div>
+
 
           <div className="card-title" style={{ marginTop: 14 }}>
               Event Details
@@ -1755,6 +1728,7 @@ and final placement tie-breakers.
                 value={location}
                 onChange={(nextLocation) => {
                   setLocation(nextLocation);
+                  if (nextLocation !== location) { setCountryCode(''); setRegion(''); setCity(''); }
                   setSelectedFavoriteLocationId('');
                   if (invalidField === 'location') {
                     setInvalidField(null);
@@ -1769,6 +1743,30 @@ and final placement tie-breakers.
                 Club or court location is required.
               </div>
             ) : null}
+            <details style={{ marginTop: 8 }}>
+              <summary style={{ cursor: "pointer", fontSize: 13 }}>{[city, region, COUNTRIES.find(c => c.code === countryCode)?.name].filter(Boolean).join(", ") || "Add city / region (optional)"}</summary>
+            {lastLocation && !countryCode && !region && !city ? (
+              <button type="button" className="button secondary" onClick={() => { setCountryCode(lastLocation.country_code); setRegion(lastLocation.region); setCity(lastLocation.city); }}>
+                Use last tournament location: {[lastLocation.city, lastLocation.region, lastLocation.country_code].filter(Boolean).join(', ')}
+              </button>
+            ) : null}
+            <label className="label" htmlFor="tournament-country">Country</label>
+            <select id="tournament-country" className="input" value={countryCode} onChange={e => { setCountryCode(e.target.value); setRegion(''); setCity(''); }}>
+              <option value="">Select country</option>
+              {COUNTRIES.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
+            </select>
+            <label className="label" htmlFor="tournament-region">State / Province / Region</label>
+            {['US', 'CA'].includes(countryCode) ? (
+              <select id="tournament-region" className="input" value={region} onChange={e => setRegion(e.target.value)}>
+                <option value="">Select state / province</option>
+                {region && !(countryCode === 'US' ? 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY AS GU MP PR VI' : 'AB BC MB NB NL NS NT NU ON PE QC SK YT').split(' ').includes(region) && <option value={region}>{region}</option>}
+                {(countryCode === 'US' ? 'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY AS GU MP PR VI' : 'AB BC MB NB NL NS NT NU ON PE QC SK YT').split(' ').map(code => <option key={code} value={code}>{code}</option>)}
+              </select>
+            ) : <input id="tournament-region" className="input" value={region} onChange={e => setRegion(e.target.value)} />}
+            <label className="label" htmlFor="tournament-city">City</label>
+            <input id="tournament-city" className="input" value={city} onChange={e => setCity(e.target.value)} />
+            <div className="muted" style={{ fontSize: 12 }}>Optional: enter the geographic details of your venue.</div>
+          </details>
           </div>
 
           <div className="card-title" style={{ marginTop: 14 }}>

@@ -10,7 +10,8 @@
     "start": "next start",
     "lint": "next lint",
     "test:demo": "node scripts/validate-club-demo.cjs",
-    "test:rotating": "node scripts/validate-rotating-doubles.cjs"
+    "test:rotating": "node scripts/validate-rotating-doubles.cjs",
+    "test:league-print": "node scripts/validate-league-print.cjs"
   },
   "dependencies": {
     "@capacitor/app": "^7.0.2",

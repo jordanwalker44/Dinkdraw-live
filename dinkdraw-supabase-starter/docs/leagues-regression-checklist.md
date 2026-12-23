@@ -41,3 +41,16 @@ Run this checklist before applying the League migration or deploying League UI c
 - Confirm a substitute below the regular player's average receives no upward adjustment.
 - Confirm a substitute above the regular player's average is capped at that average.
 - Confirm adjusted wins rank first and point differential breaks ties.
+
+## Printed match schedules
+
+- Run `npm run test:league-print` to check opponent rotation order and court conflicts for every supported league size.
+- Print a selected week and the full season. Confirm every round lists courts, opponents, and both players on each team.
+- Before a week starts, confirm the planned schedule matches the court/opponent rotation created when that week starts.
+- Confirm each matchup is listed once per round; the league's single-game, two-game, or best-of-three format determines games within the matchup.
+- Confirm approved substitutes and weekly location overrides appear in planned schedules.
+- For a started week, confirm printing uses saved matches, tournament player names, court labels, date, time, and location.
+- Check Letter and A4 previews with long names and 32 players. Round tables should stay together and every subsequent week should start on a new page.
+- Confirm all 52 weeks of a large league print without API row-limit truncation.
+- Confirm cancelled weeks have no playable matches, missing schedules are explained, and print buttons are disabled if match data fails to load.
+- Confirm navigation, attendance controls, roster editors, and standings stay off the printed pages.

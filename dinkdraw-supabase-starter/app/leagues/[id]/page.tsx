@@ -3,6 +3,8 @@
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { TopNav } from '../../../components/TopNav';
+import { LeaguePrintSchedule, type PrintableLeagueWeek } from '../../../components/LeaguePrintSchedule';
+import { buildLeagueOpponentSchedule } from '../../../lib/league-scheduler';
 import { sendLeaguePushEvent } from '../../../lib/league-push';
 import { getSupabaseBrowserClient } from '../../../lib/supabase-browser';
 import { timeZoneOptions } from '../../../lib/time-zones';
@@ -25,16 +27,30 @@ type League = {
   organizations: { name: string } | null;
 };
 type Member = { id: string; roster_position: number | null; display_name: string | null; user_id: string | null; member_type: 'regular' | 'substitute'; status: string };
-type Session = { id: string; session_number: number; scheduled_date: string; scheduled_time: string | null; status: string; tournament_id: string | null };
+type Session = { id: string; session_number: number; scheduled_date: string; scheduled_time: string | null; location: string | null; status: string; tournament_id: string | null };
 type Team = { id: string; session_id: string; team_number: number; regular_player_1_id: string; regular_player_2_id: string };
 type Attendance = { session_id: string; regular_member_id: string; attendance_status: string; substitute_member_id: string | null; organizer_confirmed_at: string | null; note: string | null };
 type SessionPlayer = { session_id: string; team_number: number; regular_member_id: string; actual_member_id: string; tournament_player_id: string };
+type PrintMatch = {
+  id: string; tournament_id: string; round_number: number; court_number: number | null; court_label: string | null;
+  team_a_player_1_id: string | null; team_a_player_2_id: string | null;
+  team_b_player_1_id: string | null; team_b_player_2_id: string | null; is_bye: boolean;
+};
+type PrintPlayer = { id: string; display_name: string };
+type PrintTournament = { id: string; court_labels: string[] | null; location: string | null; event_date: string | null; event_time: string | null };
 type Standing = {
   standing_rank: number; regular_member_id: string; display_name: string; adjusted_wins: number;
   point_differential: number; total_wins: number; regular_wins: number; regular_sessions: number;
   regular_average: number; substitute_wins: number; substitute_sessions: number;
   substitute_average: number; substitute_adjustment: number; completed_sessions: number;
 };
+
+// Keep each query below the API row limit, including a full 52-week league.
+async function loadLeagueRows<T>(ids: string[], query: (batch: string[]) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>, batchSize = 20) {
+  const batches = Array.from({ length: Math.ceil(ids.length / batchSize) }, (_, index) => ids.slice(index * batchSize, (index + 1) * batchSize));
+  const results = await Promise.all(batches.map(query));
+  return { data: results.flatMap((result) => result.data || []), error: results.find((result) => result.error)?.error || null };
+}
 
 export default function LeaguePage() {
   const params = useParams<{ id: string }>();
@@ -48,6 +64,10 @@ export default function LeaguePage() {
   const [attendance, setAttendance] = useState<Attendance[]>([]);
   const [sessionPlayers, setSessionPlayers] = useState<SessionPlayer[]>([]);
   const [standings, setStandings] = useState<Standing[]>([]);
+  const [printMatches, setPrintMatches] = useState<PrintMatch[]>([]);
+  const [printPlayers, setPrintPlayers] = useState<PrintPlayer[]>([]);
+  const [printTournaments, setPrintTournaments] = useState<PrintTournament[]>([]);
+  const [printError, setPrintError] = useState('');
   const [userId, setUserId] = useState('');
   const [selectedSession, setSelectedSession] = useState(1);
   const [message, setMessage] = useState('');
@@ -62,6 +82,21 @@ export default function LeaguePage() {
   const [scheduleTime, setScheduleTime] = useState('');
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [savingTimeZone, setSavingTimeZone] = useState(false);
+  const [printScope, setPrintScope] = useState<'season' | 'week'>('season');
+
+  const [printRequested, setPrintRequested] = useState(false);
+
+  useEffect(() => {
+    if (!printRequested) return;
+    window.print();
+    setPrintRequested(false);
+  }, [printRequested]);
+
+  function printSchedule(scope: 'season' | 'week') {
+    if (printError) return;
+    setPrintScope(scope);
+    setPrintRequested(true);
+  }
 
   async function load() {
     const { data: authData } = await supabase.auth.getUser();
@@ -75,7 +110,7 @@ export default function LeaguePage() {
     const [leagueResult, memberResult, sessionResult, standingsResult] = await Promise.all([
       supabase.from('leagues').select('*, organizations(name)').eq('id', params.id).maybeSingle(),
       supabase.from('league_members').select('id, roster_position, display_name, user_id, member_type, status').eq('league_id', params.id).order('roster_position'),
-      supabase.from('league_sessions').select('id, session_number, scheduled_date, scheduled_time, status, tournament_id').eq('league_id', params.id).order('session_number'),
+      supabase.from('league_sessions').select('id, session_number, scheduled_date, scheduled_time, location, status, tournament_id').eq('league_id', params.id).order('session_number'),
       supabase.rpc('get_league_standings', { p_league_id: params.id }),
     ]);
 
@@ -87,11 +122,19 @@ export default function LeaguePage() {
 
     const loadedSessions = (sessionResult.data || []) as Session[];
     const sessionIds = loadedSessions.map((session) => session.id);
+    const tournamentIds = loadedSessions.flatMap((session) => session.tournament_id ? [session.tournament_id] : []);
+    const [matchResult, playerResult, tournamentResult] = tournamentIds.length
+      ? await Promise.all([
+          loadLeagueRows<PrintMatch>(tournamentIds, (batch) => supabase.from('matches').select('id, tournament_id, round_number, court_number, court_label, team_a_player_1_id, team_a_player_2_id, team_b_player_1_id, team_b_player_2_id, is_bye').in('tournament_id', batch).order('round_number').order('court_number'), 4),
+          loadLeagueRows<PrintPlayer>(tournamentIds, (batch) => supabase.from('tournament_players').select('id, display_name').in('tournament_id', batch)),
+          supabase.from('tournaments').select('id, court_labels, location, event_date, event_time').in('id', tournamentIds),
+        ])
+      : [{ data: [] as PrintMatch[], error: null }, { data: [] as PrintPlayer[], error: null }, { data: [] as PrintTournament[], error: null }];
     const [teamResult, attendanceResult, sessionPlayerResult] = sessionIds.length
       ? await Promise.all([
-          supabase.from('league_session_teams').select('*').in('session_id', sessionIds).order('team_number'),
-          supabase.from('league_session_attendance').select('session_id, regular_member_id, attendance_status, substitute_member_id, organizer_confirmed_at, note').in('session_id', sessionIds),
-          supabase.from('league_session_players').select('session_id, team_number, regular_member_id, actual_member_id, tournament_player_id').in('session_id', sessionIds),
+          loadLeagueRows<Team>(sessionIds, (batch) => supabase.from('league_session_teams').select('*').in('session_id', batch).order('team_number')),
+          loadLeagueRows<Attendance>(sessionIds, (batch) => supabase.from('league_session_attendance').select('session_id, regular_member_id, attendance_status, substitute_member_id, organizer_confirmed_at, note').in('session_id', batch)),
+          loadLeagueRows<SessionPlayer>(sessionIds, (batch) => supabase.from('league_session_players').select('session_id, team_number, regular_member_id, actual_member_id, tournament_player_id').in('session_id', batch)),
         ])
       : [{ data: [] as Team[], error: null }, { data: [] as Attendance[], error: null }, { data: [] as SessionPlayer[], error: null }];
 
@@ -104,6 +147,10 @@ export default function LeaguePage() {
     setAttendance((attendanceResult.data || []) as Attendance[]);
     setSessionPlayers((sessionPlayerResult.data || []) as SessionPlayer[]);
     setStandings((standingsResult.data || []) as Standing[]);
+    setPrintMatches((matchResult.data || []) as PrintMatch[]);
+    setPrintPlayers((playerResult.data || []) as PrintPlayer[]);
+    setPrintTournaments((tournamentResult.data || []) as PrintTournament[]);
+    setPrintError(memberResult.error?.message || sessionResult.error?.message || teamResult.error?.message || attendanceResult.error?.message || matchResult.error?.message || playerResult.error?.message || tournamentResult.error?.message || '');
     setMessage(memberResult.error?.message || sessionResult.error?.message || standingsResult.error?.message || teamResult.error?.message || attendanceResult.error?.message || sessionPlayerResult.error?.message || '');
     setLoading(false);
   }
@@ -311,9 +358,49 @@ export default function LeaguePage() {
   if (loading) return <main className="page-shell"><TopNav /><div className="card"><div className="muted">Loading league...</div></div></main>;
   if (!league) return <main className="page-shell"><TopNav /><div className="notice">{message}</div></main>;
 
+  function printableWeek(session: Session): PrintableLeagueWeek {
+    const tournament = printTournaments.find((row) => row.id === session.tournament_id);
+    const weeklyTeams = teams.filter((team) => team.session_id === session.id);
+    const plannedPlayerName = (regularId: string) => {
+      const row = attendance.find((item) => item.session_id === session.id && item.regular_member_id === regularId);
+      return memberName(row?.substitute_member_id && row.organizer_confirmed_at ? row.substitute_member_id : regularId);
+    };
+    const teamName = (number: number) => {
+      const team = weeklyTeams.find((item) => item.team_number === number)!;
+      return `Team ${number}: ${plannedPlayerName(team.regular_player_1_id)} + ${plannedPlayerName(team.regular_player_2_id)}`;
+    };
+    const playerName = (id: string | null) => printPlayers.find((player) => player.id === id)?.display_name || 'Player to be announced';
+    return {
+      id: session.id, number: session.session_number,
+      date: tournament?.event_date || session.scheduled_date,
+      time: tournament?.event_time || session.scheduled_time,
+      location: tournament?.location || session.location || league!.default_location,
+      status: session.status, published: Boolean(session.tournament_id),
+      matches: session.tournament_id
+        ? printMatches.filter((match) => match.tournament_id === session.tournament_id && !match.is_bye).map((match) => ({
+            id: match.id, round: match.round_number,
+            court: match.court_label?.trim() || (match.court_number ? tournament?.court_labels?.[match.court_number - 1]?.trim() || `Court ${match.court_number}` : 'To be assigned'),
+            teamA: [playerName(match.team_a_player_1_id), playerName(match.team_a_player_2_id)].join(' + '),
+            teamB: [playerName(match.team_b_player_1_id), playerName(match.team_b_player_2_id)].join(' + '),
+          }))
+        : weeklyTeams.length === league!.regular_player_count / 2
+          ? buildLeagueOpponentSchedule(weeklyTeams.map((team) => team.team_number)).map((match) => ({
+              id: `${session.id}-${match.roundNumber}-${match.courtNumber}`, round: match.roundNumber,
+              court: `Court ${match.courtNumber}`, teamA: teamName(match.teamA), teamB: teamName(match.teamB),
+            }))
+          : [],
+    };
+  }
+
   return (
     <main className="page-shell league-page">
       <TopNav />
+
+      <LeaguePrintSchedule name={league.name} organization={league.organizations?.name} timeZone={league.time_zone}
+        format={gameFormatLabel} gamesTo={league.games_to}
+        scope={printScope === 'season' ? 'Full season match schedule' : `Week ${selectedSession} match schedule`}
+        weeks={(printScope === 'season' ? sessions : sessions.filter((session) => session.id === selectedSessionRow?.id)).map(printableWeek)}
+        error={printError} />
 
       <div className="card" style={{ marginBottom: 14 }}>
         <div className="league-detail-header">
@@ -576,6 +663,12 @@ export default function LeaguePage() {
 
       <section className="card" style={{ marginTop: 14 }}>
         <div className="card-title">Season sessions</div>
+        <p className="card-subtitle">Print a handout with dates, start times, locations, and every round’s court assignments and opponents, or choose Save as PDF in the print dialog.</p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+          <button className="button secondary" type="button" style={{ width: 'auto' }} disabled={!sessions.length || Boolean(printError)} onClick={() => printSchedule('season')}>Print Full Season</button>
+          <button className="button secondary" type="button" style={{ width: 'auto' }} disabled={!selectedSessionRow || Boolean(printError)} onClick={() => printSchedule('week')}>Print Week {selectedSession}</button>
+        </div>
+        {printError ? <p role="alert" className="notice">The match schedule could not be loaded. Reload the league before printing.</p> : null}
         <div className="grid" style={{ gap: 8, marginTop: 12 }}>
           {sessions.map((session) => (
             <button key={session.id} type="button" className="notice" onClick={() => setSelectedSession(session.session_number)} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, width: '100%', color: 'inherit', textAlign: 'left', cursor: 'pointer' }}>

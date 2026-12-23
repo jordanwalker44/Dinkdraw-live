@@ -5,6 +5,24 @@ export type LeaguePairing = {
   player2Index: number;
 };
 
+/** Mirrors start_league_session_tournament's fixed-team opponent rotation. */
+export function buildLeagueOpponentSchedule(teamNumbers: number[]) {
+  if (teamNumbers.length < 2) return [];
+  const rotation = [...teamNumbers].sort((a, b) => a - b);
+  if (rotation.length % 2) rotation.push(0);
+  const matches: { roundNumber: number; courtNumber: number; teamA: number; teamB: number }[] = [];
+  for (let round = 1; round < rotation.length; round++) {
+    let court = 0;
+    for (let index = 0; index < rotation.length / 2; index++) {
+      const teamA = rotation[index];
+      const teamB = rotation[rotation.length - 1 - index];
+      if (teamA && teamB) matches.push({ roundNumber: round, courtNumber: ++court, teamA, teamB });
+    }
+    rotation.splice(1, 0, rotation.pop()!);
+  }
+  return matches;
+}
+
 /**
  * Builds a round-robin partnership cycle. With an even roster of N players,
  * every player partners with every other player exactly once across N - 1 sessions.

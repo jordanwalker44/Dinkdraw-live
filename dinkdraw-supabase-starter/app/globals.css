@@ -1738,3 +1738,49 @@ box-shadow:
     box-shadow: 0 0 0 0 rgba(255, 203, 5, 0);
   }
 }
+
+
+.league-print { display: none; }
+
+@media print {
+  body:has(.league-print) > :not(:has(.league-page)),
+  .league-page > :not(.league-print) {
+    display: none !important;
+  }
+
+  body:has(.league-print),
+  body:has(.league-print) > div,
+  .league-page {
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    background: white !important;
+    color: black !important;
+  }
+
+  .league-print {
+    display: block;
+    font: 12pt/1.4 Arial, sans-serif;
+    color: black;
+    padding: 0.25in;
+  }
+
+  .league-print h1 { font-size: 18pt; margin: 0 0 6pt; }
+  .league-print h2 { font-size: 14pt; margin: 12pt 0 4pt; break-after: avoid; }
+  .league-print p { font-size: 10pt; line-height: 1.3; margin: 4pt 0 8pt; }
+  .league-print-week + .league-print-week { break-before: page; }
+  .league-print-week-heading { break-inside: avoid; break-after: avoid; }
+  .league-print-round { break-inside: avoid; }
+  .league-print h3 { font-size: 13pt; margin: 14pt 0 6pt; break-after: avoid; }
+  .league-print table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .league-print th, .league-print td {
+    border: 1px solid #777;
+    padding: 7pt;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .league-print th:first-child { width: 16%; }
+  .league-print thead { display: table-header-group; }
+  .league-print tr { break-inside: avoid; }
+}
